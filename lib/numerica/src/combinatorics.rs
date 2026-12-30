@@ -201,49 +201,37 @@ impl CombinationWithReplacementIterator {
 ///
 /// The combinatorial prefactor of each element is `list.len()! / out.len()` where
 /// `out` is the returned list.
-pub fn unique_permutations<T: Clone + Hash + Ord>(list: &[T]) -> (Integer, Vec<Vec<T>>) {
-    let mut unique: HashMap<&T, usize> = HashMap::default();
-    for e in list {
-        *unique.entry(e).or_insert(0) += 1;
+pub fn unique_permutations<T: Clone + Ord>(list: &[T]) -> (Integer, Vec<Vec<T>>) {
+    let mut entries = list.to_vec();
+    entries.sort_unstable();
+
+    // compare the entries by the position of their first copy from now on
+    let mut ranks: SmallVec<[usize; 10]> = (0..entries.len()).collect();
+    for i in 1..entries.len() {
+        if entries[i] == entries[i - 1] {
+            ranks[i] = ranks[i - 1];
+        }
     }
-    let mut unique: Vec<_> = unique.into_iter().collect();
-    unique.sort();
 
     // determine pre-factor
     let mut prefactor = Integer::one();
-    for (_, count) in &unique {
-        prefactor *= &Integer::factorial(*count as u32);
+    for equal in ranks.chunk_by(|a, b| a == b) {
+        prefactor *= &Integer::factorial(equal.len() as u32);
     }
 
     let mut out = vec![];
-    unique_permutations_impl(
-        &mut unique,
-        &mut Vec::with_capacity(list.len()),
-        list.len(),
-        &mut out,
-    );
-    (prefactor, out)
-}
+    loop {
+        out.push(entries.clone());
 
-fn unique_permutations_impl<T: Clone>(
-    unique: &mut Vec<(&T, usize)>,
-    accum: &mut Vec<T>,
-    len: usize,
-    out: &mut Vec<Vec<T>>,
-) {
-    if accum.len() == len {
-        out.push(accum.to_vec());
-    }
-
-    for i in 0..unique.len() {
-        let (entry, count) = &mut unique[i];
-        if *count > 0 {
-            *count -= 1;
-            accum.push(entry.clone());
-            unique_permutations_impl(unique, accum, len, out);
-            accum.pop();
-            unique[i].1 += 1;
-        }
+        // go to the next permutation in lexicographic order
+        let Some(i) = ranks.windows(2).rposition(|w| w[0] < w[1]) else {
+            return (prefactor, out);
+        };
+        let j = ranks.iter().rposition(|r| *r > ranks[i]).unwrap();
+        ranks.swap(i, j);
+        ranks[i + 1..].reverse();
+        entries.swap(i, j);
+        entries[i + 1..].reverse();
     }
 }
 
@@ -448,7 +436,7 @@ pub fn partitions<T: Ord + Hash + Clone, B: Ord + Hash + Clone>(
 
 #[cfg(test)]
 mod test {
-    use super::{CombinationIterator, partitions};
+    use super::{CombinationIterator, partitions, unique_permutations};
 
     #[test]
     fn combinations() {
@@ -461,6 +449,20 @@ mod test {
         let ans = vec![[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
 
         assert_eq!(combinations, ans);
+    }
+
+    #[test]
+    fn unique_permutations_in_order() {
+        assert_eq!(unique_permutations::<u32>(&[]), (1.into(), vec![vec![]]));
+
+        let list = ["b", "a", "b", "c"].map(String::from);
+        let (prefactor, permutations) = unique_permutations(&list);
+        assert_eq!(prefactor, 2);
+        assert_eq!(permutations.len(), 12);
+        assert_eq!(permutations[0], ["a", "b", "b", "c"]);
+        assert_eq!(permutations[1], ["a", "b", "c", "b"]);
+        assert_eq!(permutations[11], ["c", "b", "b", "a"]);
+        assert!(permutations.is_sorted_by(|a, b| a < b));
     }
 
     #[test]
